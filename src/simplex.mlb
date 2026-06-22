@@ -1,0 +1,6 @@
+(* MLB for the sml-simplex library: basis-only, no vendored dependencies.
+ * The two-phase simplex and branch-and-bound solver rely on nothing beyond
+ * the Standard ML Basis Library. *)
+$(SML_LIB)/basis/basis.mlb
+simplex.sig
+simplex.sml

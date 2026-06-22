@@ -1,0 +1,13 @@
+(* Test executable basis: the simplex library (basis-only) plus the harness,
+   helpers, and per-topic suites. *)
+$(SML_LIB)/basis/basis.mlb
+
+../src/simplex.mlb
+
+harness.sml
+support.sml
+test_lp.sml
+test_status.sml
+test_milp.sml
+entry.sml
+main.sml

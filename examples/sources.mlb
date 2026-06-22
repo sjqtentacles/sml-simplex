@@ -1,0 +1,6 @@
+(* Example/demo basis: the simplex library (basis-only). *)
+$(SML_LIB)/basis/basis.mlb
+
+../src/simplex.mlb
+
+demo.sml

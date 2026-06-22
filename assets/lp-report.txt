@@ -1,0 +1,35 @@
+=== sml-simplex demo =========================================
+
+LP 1: maximize 3x + 5y
+  s.t. x <= 4 ; 2y <= 12 ; 3x + 2y <= 18 ; x,y >= 0
+  status    = Optimal
+  objective = 36.0000
+  solution  = [2.0000, 6.0000]
+
+LP 2: minimize 2x + 3y
+  s.t. x + y >= 10 ; x,y >= 0
+  status    = Optimal
+  objective = 20.0000
+  solution  = [10.0000, 0.0000]
+
+LP 3: maximize 2x + y
+  s.t. x + y = 4 ; x <= 2 ; x,y >= 0
+  status    = Optimal
+  objective = 6.0000
+  solution  = [2.0000, 2.0000]
+
+LP 4: maximize x + y
+  s.t. x - y <= 1 ; x,y >= 0  (expect Unbounded)
+  status    = Unbounded
+
+LP 5: maximize x
+  s.t. x <= 1 ; x >= 3 ; x >= 0  (expect Infeasible)
+  status    = Infeasible
+
+MILP 1: 0/1 knapsack, maximize 60a + 100b + 120c
+  s.t. 10a + 20b + 30c <= 50 ; a,b,c in {0,1}
+  status    = Optimal
+  objective = 220.0000
+  solution  = [0.0000, 1.0000, 1.0000]
+
+=============================================================
