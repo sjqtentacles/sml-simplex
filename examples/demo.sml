@@ -9,7 +9,9 @@
 
 structure S = Simplex
 
-fun fmt k x = Real.fmt (StringCvt.FIX (SOME k)) x
+(* Negative zero is normalized first: the compilers disagree on whether a
+   pivot result that rounds to zero keeps its sign bit. *)
+fun fmt k x = Real.fmt (StringCvt.FIX (SOME k)) (if Real.== (x, 0.0) then 0.0 else x)
 fun fmtD k x =
   let val s = fmt k x
   in if String.isPrefix "~" s then "-" ^ String.extract (s, 1, NONE) else s end
