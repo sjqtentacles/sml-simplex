@@ -1,5 +1,7 @@
 # sml-simplex
 
+[![CI](https://github.com/sjqtentacles/sml-simplex/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-simplex/actions/workflows/ci.yml)
+
 Linear programming in pure Standard ML — a two-phase primal **simplex** solver
 for standard-form LPs (maximise/minimise `c·x` subject to mixed
 `<=`/`=`/`>=` constraints and `x >= 0`) plus **branch-and-bound** for
