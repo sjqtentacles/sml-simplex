@@ -84,6 +84,24 @@ struct
       val apart = maxi ([1.0, 0.0], [([0.3, 0.3], S.EQ, 0.3), ([0.3, 0.3], S.EQ, 0.300001)])
       val () = checkStatus "0.3 rows, 1e-6 apart" (S.Infeasible, #status apart)
 
+      val () = Harness.section "status: pivots that cycle through rounding"
+      (* Bland's rule never finishes here in floating point; an unbounded problem
+         by hand: x1 = t, x3 = 10000 t, all others 0. *)
+      val cyclic =
+        [ ([1E~5, 0.0, ~1.0, 2E~4, 0.0, 0.0], S.LE, 0.0)
+        , ([0.0, ~20000.0, 0.0, ~1.0, 200000.0, ~1.0], S.LE, 0.0)
+        , ([10000.0, 0.0, ~1.0, 0.0, 0.0, 1.0], S.LE, 200.0)
+        , ([0.0, 1000.0, 0.0, 1E~4, 0.0, 1.0], S.LE, 0.0)
+        , ([2E~5, ~20000.0, ~1.0, ~0.002, 200.0, ~2E~5], S.LE, 0.0) ]
+      val cost = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      fun ends f = (#status (f () : S.solution) = S.Unbounded) handle S.PivotLimit => true
+      val () = Harness.check "solve ends" (ends (fn () => maxi (cost, cyclic)))
+      val () = Harness.check "solveMILP ends"
+                 (ends (fn () => S.solveMILP
+                    { problem = { direction = S.Maximize, objective = cost
+                                , constraints = List.map row cyclic }
+                    , integer = [0] }))
+
       val () = Harness.section "status: non-finite numbers are rejected"
       val inf = Real.posInf
       fun rejects name args =

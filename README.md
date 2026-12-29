@@ -12,13 +12,13 @@ no external dependencies, and **deterministic**, byte-identically under both
 
 ## Status
 
-- 73 assertions, green on MLton and Poly/ML.
+- 75 assertions, green on MLton and Poly/ML.
 - Standard ML Basis library only — **dependency-free** (Layout A). The tableau
   is implemented directly over flat `real` arrays, so `sml-matrix` is *not*
   vendored. The code is real-arithmetic heavy, so CI uses Variant B (Poly/ML
   5.9.1 built from source).
 - Anti-cycling: pivots use **Bland's rule**, so the method terminates on
-  degenerate problems.
+  degenerate problems. A cycle caused by rounding ends in `PivotLimit`.
 
 ## Install
 
@@ -85,6 +85,7 @@ type solution = { status : status, value : real, point : real list }
 
 exception Simplex of string                          (* malformed problem *)
 exception NodeLimit of (real * real list) option     (* best found so far *)
+exception PivotLimit                                 (* pivots cycle *)
 
 val eps         : real
 val solve       : problem -> solution
@@ -102,7 +103,9 @@ val statusToString : status -> string
 - `solve` runs a **two-phase** primal simplex: phase 1 minimises the sum of
   artificial variables to find a basic feasible solution (or proves
   infeasibility); phase 2 optimises the real objective. Entering/leaving
-  pivots follow **Bland's rule** for guaranteed termination.
+  pivots follow **Bland's rule**. Rounding can still make the pivots cycle on a
+  few badly scaled problems; the solvers then raise `PivotLimit`, as the outcome
+  is unknown.
 - `solveMILP { problem, integer }` branches on the listed (zero-based) variable
   indices: it solves the LP relaxation, and if a chosen variable is fractional
   it branches `x_i <= floor` and `x_i >= ceil`, pruning subtrees whose

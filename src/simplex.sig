@@ -13,7 +13,8 @@
    carries its own coefficient row (length n), relation, and right-hand side.
 
    The solver uses a two-phase primal simplex over a dense tableau with Bland's
-   anti-cycling pivot rule, so it terminates on degenerate problems. The
+   anti-cycling pivot rule, so it terminates on degenerate problems; a limit on
+   the number of pivots catches the rare cycle caused by rounding. The
    mixed-integer solver (`solveMILP`) wraps the LP relaxation in branch and
    bound on a chosen set of variables.
 
@@ -49,6 +50,11 @@ sig
      neither optimality nor infeasibility is proven. Carries the value and point
      of the best integer solution found so far, if any. *)
   exception NodeLimit of (real * real list) option
+
+  (* Raised by the solvers when rounding keeps the pivots going round in a cycle,
+     so that the outcome is unknown. Only seen on badly scaled problems, or
+     problems with coefficients that differ by about `eps`. *)
+  exception PivotLimit
 
   (* Tolerance used for pivot / feasibility / integrality decisions. *)
   val eps : real

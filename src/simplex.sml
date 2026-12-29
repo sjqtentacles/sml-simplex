@@ -19,6 +19,7 @@ struct
 
   exception Simplex of string
   exception NodeLimit of (real * real list) option
+  exception PivotLimit
 
   val eps = 1E~9
   val epsFeas = 1E~7
@@ -118,21 +119,28 @@ struct
               end
             else go (i + 1, bestRow, bestRatio, bestBasis)
           end
-    in go (0, ~1, 0.0, valOf Int.maxInt) end
+    in go (0, ~1, 0.0, 0) end
 
-  (* Run primal simplex to optimality. true = optimal, false = unbounded. *)
+  (* Run primal simplex to optimality. true = optimal, false = unbounded.
+     Bland's rule ends in exact arithmetic, but rounding, or treating nearly
+     equal ratios as ties, can still make the pivots cycle, so give up after far
+     more pivots than a problem of this size should need. *)
   fun runCore (tab, m, ntot, basis, allowed) =
     let
-      fun loop () =
+      val limit = 100000 + 100 * ntot
+      fun loop count =
         let val q = chooseEntering (tab, m, ntot, allowed) in
           if q < 0 then true
           else
             let val r = chooseLeaving (tab, m, ntot, q, basis) in
               if r < 0 then false
-              else (pivot (tab, m, ntot, r, q); Array.update (basis, r, q); loop ())
+              else
+                ( pivot (tab, m, ntot, r, q)
+                ; Array.update (basis, r, q)
+                ; if count < limit then loop (count + 1) else raise PivotLimit )
             end
         end
-    in loop () end
+    in loop 1 end
 
   fun solve (prob : problem) : solution =
     let
