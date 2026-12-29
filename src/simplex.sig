@@ -13,13 +13,14 @@
    carries its own coefficient row (length n), relation, and right-hand side.
 
    The solver uses a two-phase primal simplex over a dense tableau with Bland's
-   anti-cycling pivot rule, so it terminates on degenerate problems; a limit on
-   the number of pivots catches the rare cycle caused by rounding. The
+   anti-cycling pivot rule, so it terminates on degenerate problems. When
+   rounding makes the outcome doubtful, as on badly scaled problems, a small
+   problem is solved again in exact arithmetic (see `solve`). The
    mixed-integer solver (`solveMILP`) wraps the LP relaxation in branch and
    bound on a chosen set of variables.
 
-   All arithmetic is `real`; comparisons internal to the solver use the
-   tolerance `eps`. *)
+   Arithmetic is otherwise `real`, and comparisons internal to the solver use
+   the tolerance `eps`. *)
 
 signature SIMPLEX =
 sig
@@ -51,15 +52,14 @@ sig
      of the best integer solution found so far, if any. *)
   exception NodeLimit of (real * real list) option
 
-  (* Raised by the solvers when rounding keeps the pivots going round in a cycle,
-     so that the outcome is unknown. Only seen on badly scaled problems, or
-     problems with coefficients that differ by about `eps`. *)
-  exception PivotLimit
-
   (* Tolerance used for pivot / feasibility / integrality decisions. *)
   val eps : real
 
-  (* Solve a linear program. *)
+  (* Solve a linear program. A tableau (rows times columns, slack and artificial
+     columns included) of up to 500 entries is solved again exactly if the first
+     run met numbers near `eps` or above 1e6, and one of any size if its pivots
+     go round in a cycle; both are much slower than an ordinary run. Constraints
+     that can be met to within 1e-7 count as feasible either way. *)
   val solve : problem -> solution
 
   (* Solve a mixed-integer linear program: `integer` lists the (zero-based)

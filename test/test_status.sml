@@ -85,8 +85,8 @@ struct
       val () = checkStatus "0.3 rows, 1e-6 apart" (S.Infeasible, #status apart)
 
       val () = Harness.section "status: pivots that cycle through rounding"
-      (* Bland's rule never finishes here in floating point; an unbounded problem
-         by hand: x1 = t, x3 = 10000 t, all others 0. *)
+      (* Bland's rule never finishes here in floating point, so this is solved
+         exactly; it is unbounded: x1 = t, x3 = 10000 t, all others 0. *)
       val cyclic =
         [ ([1E~5, 0.0, ~1.0, 2E~4, 0.0, 0.0], S.LE, 0.0)
         , ([0.0, ~20000.0, 0.0, ~1.0, 200000.0, ~1.0], S.LE, 0.0)
@@ -94,13 +94,33 @@ struct
         , ([0.0, 1000.0, 0.0, 1E~4, 0.0, 1.0], S.LE, 0.0)
         , ([2E~5, ~20000.0, ~1.0, ~0.002, 200.0, ~2E~5], S.LE, 0.0) ]
       val cost = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-      fun ends f = (#status (f () : S.solution) = S.Unbounded) handle S.PivotLimit => true
-      val () = Harness.check "solve ends" (ends (fn () => maxi (cost, cyclic)))
-      val () = Harness.check "solveMILP ends"
-                 (ends (fn () => S.solveMILP
+      val () = checkStatus "solve" (S.Unbounded, #status (maxi (cost, cyclic)))
+      val () = checkStatus "solveMILP"
+                 (S.Unbounded, #status (S.solveMILP
                     { problem = { direction = S.Maximize, objective = cost
                                 , constraints = List.map row cyclic }
                     , integer = [0] }))
+      (* with x1 <= 3 added, max x1 = 3 *)
+      val capped = maxi (cost, cyclic @ [([1.0, 0.0, 0.0, 0.0, 0.0, 0.0], S.LE, 3.0)])
+      val () = checkStatus "the same with x1 <= 3" (S.Optimal, #status capped)
+      val () = checkApproxTol 1E~9 "x1 = 3" (3.0, #value capped)
+
+      val () = Harness.section "status: badly scaled rows"
+      (* The first row alone forces x = 0. *)
+      val z = maxi ([0.01], [([1E~5], S.LE, 0.0), ([1E4], S.GE, 0.0), ([0.0], S.EQ, 0.0)])
+      val () = checkStatus "1e-5 x <= 0 beside 1e4 x >= 0" (S.Optimal, #status z)
+      val () = checkVec 0.0 "at x = 0" ([0.0], #point z)
+      (* The last row gives x >= y / 20, so the first gives
+         y >= 2e-6 / (1e4 - 5e-7) and the cost is 0.1 x + 1e4 y at that point. *)
+      val y = 2E~6 / (1E4 - 5E~7)
+      val w = maxi ([~0.1, ~1E4], [ ([~1E~5, 1E4], S.GE, 2E~6), ([0.0, 1E~3], S.GE, 0.0)
+                                  , ([~2E4, 1E3], S.LE, 0.0) ])
+      val () = checkApproxTol 1E~15 "small right-hand side beside large entries"
+                 (~ (0.005 * y + 1E4 * y), #value w)
+      val () = checkVec 1E~19 "its point" ([y / 20.0, y], #point w)
+      (* 1e-5 x <= -2e-8 fails by less than the feasibility tolerance at x = 0 *)
+      val near = maxi ([0.0], [([1E~5], S.LE, ~2E~8)])
+      val () = checkVec 0.0 "no negative variable" ([0.0], #point near)
 
       val () = Harness.section "status: non-finite numbers are rejected"
       val inf = Real.posInf
