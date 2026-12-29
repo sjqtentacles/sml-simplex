@@ -51,6 +51,47 @@ struct
       val st = S.solve pt
       val () = checkStatus "max x, x<=7 optimal" (S.Optimal, #status st)
       val () = checkApprox "max x, x<=7 -> 7" (7.0, #value st)
+
+      fun row (cs, rel, b) : S.constraint = { coeffs = cs, rel = rel, rhs = b }
+      fun maxi (obj, rows) =
+        S.solve { direction = S.Maximize, objective = obj
+                , constraints = List.map row rows }
+
+      val () = Harness.section "status: small coefficients"
+      val c1 = maxi ([1.0], [([1E~10], S.LE, 1.0)])
+      val () = checkStatus "1e-10 x <= 1 bounds x" (S.Optimal, #status c1)
+      val () = checkApproxTol 1.0 "x = 1e10" (1E10, #value c1)
+      val c2 = maxi ([1E~10], [([1.0], S.LE, 1.0)])
+      val () = checkApproxTol 1E~15 "max 1e-10 x, x<=1 -> 1e-10" (1E~10, #value c2)
+      val () = checkVec 1E~9 "at x = 1" ([1.0], #point c2)
+      val c3 = maxi ([1.0], [([1E~10], S.EQ, 1.0)])
+      val () = checkStatus "1e-10 x = 1 is feasible" (S.Optimal, #status c3)
+      val c4 = maxi ([1.0], [([1E~10], S.GE, 1E~8), ([1.0], S.LE, 1.0)])
+      val () = checkStatus "1e-10 x >= 1e-8 contradicts x <= 1" (S.Infeasible, #status c4)
+      val c5 = maxi ([1.0], [([~1E~10], S.GE, ~1.0)])
+      val () = checkApproxTol 1.0 "negative right-hand side" (1E10, #value c5)
+
+      val c6 = maxi ([0.0, 1.0], [([0.01, 1E~10], S.LE, 1.0)])
+      val () = checkApproxTol 1.0 "tiny entry beside a larger one" (1E10, #value c6)
+
+      val () = Harness.section "status: near-duplicate rows within tolerance"
+      fun nearDup name (a, b, b') =
+        let val s = maxi ([1.0, 0.0], [([a, a], S.EQ, b), ([a, a], S.EQ, b')])
+        in checkStatus name (S.Optimal, #status s);
+           checkVec 1E~4 (name ^ ": point") ([1.0, 0.0], #point s) end
+      val () = nearDup "0.01 rows, 1e-8 apart" (0.01, 0.01, 0.01000001)
+      val () = nearDup "0.3 rows, 5e-8 apart" (0.3, 0.3, 0.30000005)
+      val apart = maxi ([1.0, 0.0], [([0.3, 0.3], S.EQ, 0.3), ([0.3, 0.3], S.EQ, 0.300001)])
+      val () = checkStatus "0.3 rows, 1e-6 apart" (S.Infeasible, #status apart)
+
+      val () = Harness.section "status: non-finite numbers are rejected"
+      val inf = Real.posInf
+      fun rejects name args =
+        Harness.check name
+          ((ignore (maxi args); false) handle S.Simplex _ => true | _ => false)
+      val () = rejects "NaN coefficient" ([1.0], [([inf - inf], S.LE, 7.0)])
+      val () = rejects "infinite right-hand side" ([1.0], [([1.0], S.LE, inf)])
+      val () = rejects "infinite objective" ([~inf], [([1.0], S.LE, 1.0)])
     in
       ()
     end

@@ -41,7 +41,14 @@ sig
      `point` the zero vector. *)
   type solution = { status : status, value : real, point : real list }
 
+  (* Raised on a malformed problem: a row of the wrong width, a NaN or infinite
+     number, or an integer index outside 0 .. n-1. *)
   exception Simplex of string
+
+  (* Raised when branch and bound runs out of nodes before finishing, so that
+     neither optimality nor infeasibility is proven. Carries the value and point
+     of the best integer solution found so far, if any. *)
+  exception NodeLimit of (real * real list) option
 
   (* Tolerance used for pivot / feasibility / integrality decisions. *)
   val eps : real
@@ -52,8 +59,15 @@ sig
   (* Solve a mixed-integer linear program: `integer` lists the (zero-based)
      indices of the variables constrained to take integer values. Binary
      variables are modelled as integer variables plus an explicit `x_i <= 1`
-     constraint in the problem. Uses branch and bound on the LP relaxation. *)
+     constraint in the problem. Uses branch and bound on the LP relaxation,
+     raising `NodeLimit` after 200000 nodes. That is also how an integer program
+     with an unbounded domain and no integer point usually ends; the exception
+     is an equality row ruled out by the common divisor of its whole-number
+     coefficients, such as 2x - 2y = 1, which is reported as `Infeasible`. *)
   val solveMILP : { problem : problem, integer : int list } -> solution
+
+  (* `solveMILP` with the given node limit. *)
+  val solveMILPLimit : int -> { problem : problem, integer : int list } -> solution
 
   val statusToString : status -> string
 end
