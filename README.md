@@ -12,7 +12,7 @@ no external dependencies, and **deterministic**, byte-identically under both
 
 ## Status
 
-- 36 assertions, green on MLton and Poly/ML.
+- 73 assertions, green on MLton and Poly/ML.
 - Standard ML Basis library only — **dependency-free** (Layout A). The tableau
   is implemented directly over flat `real` arrays, so `sml-matrix` is *not*
   vendored. The code is real-arithmetic heavy, so CI uses Variant B (Poly/ML
@@ -83,9 +83,13 @@ type problem =
 datatype status = Optimal | Unbounded | Infeasible
 type solution = { status : status, value : real, point : real list }
 
+exception Simplex of string                          (* malformed problem *)
+exception NodeLimit of (real * real list) option     (* best found so far *)
+
 val eps         : real
 val solve       : problem -> solution
 val solveMILP   : { problem : problem, integer : int list } -> solution
+val solveMILPLimit : int -> { problem : problem, integer : int list } -> solution
 val statusToString : status -> string
 ```
 
@@ -104,9 +108,17 @@ val statusToString : status -> string
   it branches `x_i <= floor` and `x_i >= ceil`, pruning subtrees whose
   relaxation bound cannot beat the incumbent. Binary variables are integer
   variables plus an explicit `x_i <= 1` row.
+- `solveMILP` raises `NodeLimit` after 200000 nodes (`solveMILPLimit` sets the
+  limit), carrying the best integer solution found so far. An integer program
+  with an unbounded domain and no integer point usually ends this way too, unless
+  the common divisor of one equality row rules it out (`2x - 2y = 1`).
+- A row of the wrong width, a NaN or infinite number, or an integer index out of
+  range raises `Simplex`.
 - For `Unbounded`/`Infeasible`, `value` is `0.0` and `point` the zero vector.
-- Real comparisons use the absolute tolerance `eps` (1e-9); integrality is
-  tested to 1e-6.
+- Real comparisons use the absolute tolerance `eps` (1e-9), after scaling up an
+  objective whose coefficients are all below 1 in magnitude, and likewise a row
+  if it has a coefficient no larger than `eps`; integrality
+  is tested to 1e-6.
 
 ## Build & test
 
