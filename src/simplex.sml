@@ -1,4 +1,5 @@
-(* simplex.sml -- two-phase primal simplex (Bland's rule) + branch-and-bound.
+(* simplex.sml -- two-phase primal simplex (Bland's rule) + branch-and-bound,
+   with an exact solver for the problems that rounding makes doubtful.
 
    The tableau is a dense (m+1) x (ntot+1) array of reals: the first m rows are
    the constraint rows in canonical form, row m is the objective (reduced-cost)
@@ -28,6 +29,9 @@ struct
     | statusToString Unbounded = "Unbounded"
     | statusToString Infeasible = "Infeasible"
 
+  (* Raised inside `solve` when the pivots seem to go round in a cycle. *)
+  exception Cycle
+
   type rowinfo =
     { coeffs : real array, rhs : real, extras : (int * real) list
     , basic : int, art : int option
@@ -55,14 +59,23 @@ struct
         List.all ok coeffs andalso ok rhs
     in ignore (List.all ok objective andalso List.all okRow constraints) end
 
+  (* The solver reads a number within `eps` of zero as zero. That is right for
+     rounding noise, which stays far below `eps` while the tableau entries are
+     of ordinary size, but not for a small number that is really there. These
+     two tests tell when the outcome may be wrong for either reason. *)
+  fun unclear x = let val a = Real.abs x in a <= 2.0 * eps andalso a > 1E~12 end
+  val large = 1E6
+
   (* Pivot on entry (r, q): normalise row r, then eliminate column q from every
      other row (including the objective row m). *)
-  fun pivot (tab, m, ntot, r, q) =
+  fun pivot (tab, m, ntot, doubt, r, q) =
     let
       val prow = Array.sub (tab, r)
       val piv = Array.sub (prow, q)
       val ncol = ntot + 1
       val () = Array.modify (fn x => x / piv) prow
+      val biggest = Array.foldl (fn (x, b) => Real.max (Real.abs x, b)) 0.0 prow
+      val () = if biggest > large then doubt := true else ()
       fun reduce i =
         if i > m then ()
         else
@@ -71,6 +84,8 @@ struct
                 val row = Array.sub (tab, i)
                 val factor = Array.sub (row, q)
               in
+                if Real.abs factor * biggest > large orelse unclear factor
+                then doubt := true else ();
                 if Real.abs factor <= eps then ()
                 else
                   let
@@ -88,18 +103,22 @@ struct
 
   (* Bland's rule entering variable: the smallest allowed index whose reduced
      cost is (strictly) negative. ~1 means optimal. *)
-  fun chooseEntering (tab, m, ntot, allowed) =
+  fun chooseEntering (tab, m, ntot, doubt, allowed) =
     let
       val obj = Array.sub (tab, m)
       fun go j =
         if j >= ntot then ~1
-        else if allowed j andalso Array.sub (obj, j) < ~eps then j
-        else go (j + 1)
+        else if not (allowed j) then go (j + 1)
+        else
+          let val x = Array.sub (obj, j) in
+            if unclear x then doubt := true else ();
+            if x < ~eps then j else go (j + 1)
+          end
     in go 0 end
 
   (* Min-ratio leaving variable, ties broken by smallest basic index (Bland).
      ~1 means the column has no positive entry: unbounded. *)
-  fun chooseLeaving (tab, m, ntot, q, basis) =
+  fun chooseLeaving (tab, m, ntot, doubt, q, basis) =
     let
       fun go (i, bestRow, bestRatio, bestBasis) =
         if i >= m then bestRow
@@ -108,8 +127,11 @@ struct
             val row = Array.sub (tab, i)
             val aij = Array.sub (row, q)
           in
+            if unclear aij then doubt := true else ();
             if aij > eps then
               let val ratio = Array.sub (row, ntot) / aij in
+                if bestRow >= 0 andalso unclear (ratio - bestRatio)
+                then doubt := true else ();
                 if bestRow < 0 orelse ratio < bestRatio - eps
                    orelse (Real.abs (ratio - bestRatio) <= eps
                            andalso Array.sub (basis, i) < bestBasis)
@@ -118,23 +140,197 @@ struct
               end
             else go (i + 1, bestRow, bestRatio, bestBasis)
           end
-    in go (0, ~1, 0.0, valOf Int.maxInt) end
+    in go (0, ~1, 0.0, 0) end
 
-  (* Run primal simplex to optimality. true = optimal, false = unbounded. *)
-  fun runCore (tab, m, ntot, basis, allowed) =
+  (* Run primal simplex to optimality. true = optimal, false = unbounded.
+     Bland's rule ends in exact arithmetic, but rounding, or treating nearly
+     equal ratios as ties, can still make the pivots cycle, so raise Cycle after
+     far more pivots than a problem of this size should need. *)
+  fun runCore (tab, m, ntot, doubt, basis, allowed) =
     let
-      fun loop () =
-        let val q = chooseEntering (tab, m, ntot, allowed) in
+      val limit = 10000 + 100 * ntot
+      fun loop count =
+        let val q = chooseEntering (tab, m, ntot, doubt, allowed) in
           if q < 0 then true
           else
-            let val r = chooseLeaving (tab, m, ntot, q, basis) in
+            let val r = chooseLeaving (tab, m, ntot, doubt, q, basis) in
               if r < 0 then false
-              else (pivot (tab, m, ntot, r, q); Array.update (basis, r, q); loop ())
+              else
+                ( pivot (tab, m, ntot, doubt, r, q)
+                ; Array.update (basis, r, q)
+                ; if count < limit then loop (count + 1) else raise Cycle )
             end
         end
-    in loop () end
+    in loop 1 end
 
-  fun solve (prob : problem) : solution =
+  (* ---- The same method in exact arithmetic ----
+
+     A real is a whole number times a power of two, so scaling every row by a
+     power of two gives a tableau of integers. It stays one: the entries are
+     kept multiplied by a common denominator `den`, the previous pivot, which
+     divides every update exactly. *)
+
+  (* x = whole * 2^exp, with the exponent as large as it can be *)
+  fun decompose x =
+    let
+      val { man, exp } = Real.toManExp x
+      fun go (y, e) =
+        if Real.== (y, Real.realRound y)
+        then (Real.toLargeInt IEEEReal.TO_NEAREST y, e)
+        else go (y * 2.0, e - 1)
+    in go (man, exp) end
+
+  fun shiftLeft (a, k) = IntInf.<< (a, Word.fromInt k)
+
+  (* The integers xs * 2^k for the least k >= 0 that makes them whole, and k. *)
+  fun wholeNumbers xs =
+    let
+      val parts = List.map decompose xs
+      val low = List.foldl (fn ((a, e), l) => if a = 0 then l else Int.min (e, l))
+                  0 parts
+    in (List.map (fn (a, e) => if a = 0 then a else shiftLeft (a, e - low)) parts, ~low) end
+
+  (* The real nearest to a / b * 2^k, for b > 0. *)
+  fun quotient (a : IntInf.int, b, k) =
+    if a = 0 then 0.0
+    else if a < 0 then ~ (quotient (~a, b, k))
+    else
+      let
+        val s = 54 - (IntInf.log2 a - IntInf.log2 b)
+        (* 2^53 < q < 2^55; keep at most 53 bits, so that converting is exact *)
+        val q = if s >= 0 then shiftLeft (a, s) div b else a div shiftLeft (b, ~s)
+        val (q, s) = if q < 18014398509481984 then ((q + 1) div 2, s - 1)
+                     else ((q + 2) div 4, s - 2)
+      in Real.fromManExp { man = Real.fromLargeInt q, exp = k - s } end
+
+  (* Solve the tableau described by `info`. cost1 and cost2 are the costs of the
+     two phases, to be maximised; `vanish` judges the values that phase 1 leaves
+     on the artificials. *)
+  fun solveExact (info : rowinfo vector, n, ntot, artSet, cost1, cost2, vanish) =
+    let
+      val m = Vector.length info
+      val den = ref (1 : IntInf.int)
+      val basis = Array.tabulate (m, fn i => #basic (Vector.sub (info, i)))
+      (* a slack or artificial is measured in its row's scaled unit *)
+      val unitOf = Array.array (ntot, 0)
+      val rows =
+        Array.tabulate (m, fn i =>
+          let
+            val { coeffs, rhs, extras, ... } = Vector.sub (info, i)
+            val (whole, k) = wholeNumbers (rhs :: Array.foldr (op ::) [] coeffs)
+            val row = Array.array (ntot + 1, 0 : IntInf.int)
+          in
+            List.app (fn (j, v) => ( Array.update (row, j, if v > 0.0 then 1 else ~1)
+                                   ; Array.update (unitOf, j, k) )) extras;
+            Array.update (row, ntot, hd whole);
+            ignore (List.foldl (fn (a, j) => (Array.update (row, j, a); j + 1)) 0 (tl whole));
+            row
+          end)
+      val none = Array.fromList []
+      val obj = ref (none : IntInf.int array)
+
+      fun pivot (r, q) =
+        let
+          val prow = Array.sub (rows, r)
+          val piv = Array.sub (prow, q)
+          val sign = if piv < 0 then ~1 else 1
+          val divisor = sign * !den
+          fun reduce row =
+            let val factor = Array.sub (row, q) in
+              Array.modifyi
+                (fn (j, x) => IntInf.quot (x * piv - factor * Array.sub (prow, j), divisor))
+                row
+            end
+        in
+          Array.appi (fn (i, row) => if i = r then () else reduce row) rows;
+          reduce (!obj);
+          if sign < 0 then Array.modify (fn x => ~x) prow else ();
+          den := sign * piv;
+          Array.update (basis, r, q)
+        end
+
+      (* Bland's rule. The objective value reached, or NONE if unbounded. *)
+      fun run (cost, allowed) =
+        let
+          val scaled = List.tabulate (ntot, fn j => (cost j, Array.sub (unitOf, j)))
+          val (whole, k) =
+            wholeNumbers (List.map (fn (c, u) => Real.fromManExp { man = c, exp = ~u }) scaled)
+          val c = Vector.fromList whole
+          fun reduced j =
+            Array.foldli
+              (fn (i, row, t) => t + Vector.sub (c, Array.sub (basis, i)) * Array.sub (row, j))
+              (if j < ntot then ~ (Vector.sub (c, j)) * !den else 0) rows
+          val () = obj := Array.tabulate (ntot + 1, reduced)
+          fun entering j =
+            if j >= ntot then NONE
+            else if allowed j andalso Array.sub (!obj, j) < 0 then SOME j
+            else entering (j + 1)
+          fun leaving q =
+            Array.foldli
+              (fn (i, row, best) =>
+                 let val a = Array.sub (row, q) in
+                   if a <= 0 then best
+                   else
+                     case best of
+                       NONE => SOME i
+                     | SOME b =>
+                         let
+                           val brow = Array.sub (rows, b)
+                           val d = Array.sub (row, ntot) * Array.sub (brow, q)
+                                   - Array.sub (brow, ntot) * a
+                         in
+                           if d < 0 orelse (d = 0 andalso Array.sub (basis, i)
+                                                          < Array.sub (basis, b))
+                           then SOME i else best
+                         end
+                 end)
+              NONE rows
+          fun loop () =
+            case entering 0 of
+              NONE => SOME (quotient (Array.sub (!obj, ntot), !den, ~k))
+            | SOME q =>
+                case leaving q of
+                  NONE => NONE
+                | SOME r => (pivot (r, q); loop ())
+        in loop () end
+
+      fun valueOf j =
+        Array.foldli
+          (fn (i, row, v) =>
+             if Array.sub (basis, i) = j
+             then quotient (Array.sub (row, ntot), !den, ~ (Array.sub (unitOf, j)))
+             else v)
+          0.0 rows
+
+      (* What is left on an artificial is negligible: drop it, then swap the
+         artificial for another variable of its row, if there is one. *)
+      fun driveOut i =
+        if i >= m then ()
+        else
+          ( if artSet (Array.sub (basis, i)) then
+              let
+                val row = Array.sub (rows, i)
+                fun find j =
+                  if j >= ntot then ()
+                  else if not (artSet j) andalso Array.sub (row, j) <> 0 then pivot (i, j)
+                  else find (j + 1)
+              in Array.update (row, ntot, 0); find 0 end
+            else ()
+          ; driveOut (i + 1) )
+      val hasArt = Vector.exists (isSome o #art) info
+    in
+      if hasArt andalso (ignore (run (cost1, fn _ => true)); not (vanish valueOf))
+      then (Infeasible, 0.0, valueOf)
+      else
+        ( if hasArt then driveOut 0 else ()
+        ; case run (cost2, not o artSet) of
+            NONE => (Unbounded, 0.0, valueOf)
+          | SOME z => (Optimal, z, valueOf) )
+    end
+
+  (* `exactSize` is the largest tableau for which a doubtful outcome is worked
+     out again exactly, which is far slower. *)
+  fun solveWith exactSize (prob : problem) : solution =
     let
       val () = checkFinite prob
       val { direction, objective, constraints } = prob
@@ -185,6 +381,7 @@ struct
 
       val tab = Array.tabulate (m + 1, fn _ => Array.array (ntot + 1, 0.0))
       val basis = Array.array (Int.max (m, 1), 0)
+      val doubt = ref false
       val infoVec = Vector.fromList info
       val () =
         Vector.appi
@@ -228,15 +425,18 @@ struct
               ( if artSet (Array.sub (basis, i)) then
                   let
                     val row = Array.sub (tab, i)
+                    (* what is left there is negligible *)
+                    val () = Array.update (row, ntot, 0.0)
                     fun findq j =
                       if j >= ntot then ~1
                       else if (not (artSet j))
-                              andalso Real.abs (Array.sub (row, j)) > eps then j
+                              andalso ( if unclear (Array.sub (row, j)) then doubt := true else ()
+                                      ; Real.abs (Array.sub (row, j)) > eps ) then j
                       else findq (j + 1)
                     val q = findq 0
                   in
                     if q >= 0
-                    then (pivot (tab, m, ntot, i, q); Array.update (basis, i, q))
+                    then (pivot (tab, m, ntot, doubt, i, q); Array.update (basis, i, q))
                     else ()
                   end
                 else ()
@@ -273,41 +473,43 @@ struct
       (* Phase 1 succeeds if what is left on the artificials is negligible in the
          units of the caller's rows. Where that says nothing, for a row whose
          coefficients are all tiny, compare with its scaled right-hand side. *)
-      fun artificialsVanish () =
-        if not (Vector.exists #tiny infoVec) then
-          Array.sub (Array.sub (tab, m), ntot) >= ~epsFeas
-        else
-          let
-            fun left ({ art = SOME a, rhs, scale, tiny, ... } : rowinfo, (sum, ok)) =
-                  let val v = valueOfVar a
-                  in ( sum + v / scale
-                     , ok andalso (not tiny
-                                   orelse v <= Real.max (epsFeas, 1E~12 * rhs)) )
-                  end
-              | left (_, acc) = acc
-            val (sum, ok) = Vector.foldl left (0.0, true) infoVec
-          in ok andalso sum <= epsFeas end
+      fun artificialsVanish value =
+        let
+          fun left ({ art = SOME a, rhs, scale, tiny, ... } : rowinfo, (sum, ok)) =
+                let val v = value a
+                in ( sum + v / scale
+                   , ok andalso (not tiny
+                                 orelse v <= Real.max (epsFeas, 1E~12 * rhs)) )
+                end
+            | left (_, acc) = acc
+          val (sum, ok) = Vector.foldl left (0.0, true) infoVec
+        in ok andalso sum <= epsFeas end
 
-      val feasible =
-        if not hasArt then true
+      fun solveReal () =
+        if hasArt
+           andalso ( setupObjRow artCost
+                   ; ignore (runCore (tab, m, ntot, doubt, basis, fn _ => true))
+                   ; not (artificialsVanish valueOfVar) )
+        then (Infeasible, 0.0, valueOfVar)
         else
-          ( setupObjRow artCost
-          ; ignore (runCore (tab, m, ntot, basis, fn _ => true))
-          ; artificialsVanish () andalso (driveOutArtificials (); true) )
+          ( if hasArt then driveOutArtificials () else ()
+          ; setupObjRow cost2
+          ; if runCore (tab, m, ntot, doubt, basis, fn j => not (artSet j))
+            then (Optimal, Array.sub (Array.sub (tab, m), ntot), valueOfVar)
+            else (Unbounded, 0.0, valueOfVar) )
+      fun exact () = (solveExact (infoVec, n, ntot, artSet, artCost, cost2, artificialsVanish))
+      val (status, z, value) =
+        (let val s = solveReal ()
+         in if !doubt andalso m * ntot <= exactSize then exact () else s end)
+        handle Cycle => exact ()
     in
-      if not feasible then
-        { status = Infeasible, value = 0.0, point = zeros }
-      else
-        ( setupObjRow cost2
-        ; if runCore (tab, m, ntot, basis, fn j => not (artSet j)) then
-            let
-              val z = Array.sub (Array.sub (tab, m), ntot)
-            in
-              { status = Optimal, value = sign * z / objScale
-              , point = List.tabulate (n, valueOfVar) }
-            end
-          else { status = Unbounded, value = 0.0, point = zeros } )
+      case status of
+        Optimal => { status = Optimal, value = sign * z / objScale
+                   , point = List.tabulate (n, value) }
+      | _ => { status = status, value = 0.0, point = zeros }
     end
+
+  val solve = solveWith 500
 
   (* True if an equality over integer variables only, with whole coefficients,
      has a right-hand side that no integer point reaches: it must be a multiple
@@ -391,7 +593,8 @@ struct
                   val p = { direction = dir, objective = objective
                           , constraints =
                               (#constraints problem) @ List.map unitCon bounds }
-                  val sol = solve p
+                  (* keep the total cost of exact solving small *)
+                  val sol = solveWith (Int.min (500, 5000 div !nodes)) p
                 in
                   case #status sol of
                     Optimal =>

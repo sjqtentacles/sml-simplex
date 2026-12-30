@@ -12,13 +12,14 @@ no external dependencies, and **deterministic**, byte-identically under both
 
 ## Status
 
-- 73 assertions, green on MLton and Poly/ML.
+- 82 assertions, green on MLton and Poly/ML.
 - Standard ML Basis library only — **dependency-free** (Layout A). The tableau
   is implemented directly over flat `real` arrays, so `sml-matrix` is *not*
   vendored. The code is real-arithmetic heavy, so CI uses Variant B (Poly/ML
   5.9.1 built from source).
 - Anti-cycling: pivots use **Bland's rule**, so the method terminates on
-  degenerate problems.
+  degenerate problems. If rounding still makes the pivots cycle, or makes
+  the outcome doubtful, the problem is solved again in **exact arithmetic**.
 
 ## Install
 
@@ -102,7 +103,13 @@ val statusToString : status -> string
 - `solve` runs a **two-phase** primal simplex: phase 1 minimises the sum of
   artificial variables to find a basic feasible solution (or proves
   infeasibility); phase 2 optimises the real objective. Entering/leaving
-  pivots follow **Bland's rule** for guaranteed termination.
+  pivots follow **Bland's rule**. Rounding can still mislead them on badly scaled
+  problems. A tableau of up to 500 entries (slack and artificial columns
+  included) that met numbers near `eps` or above 1e6, and one of any size whose
+  pivots go round in a cycle, is therefore solved again over integers (a real is
+  a whole number times a power of two), with the same rule and no rounding. That
+  is much slower, so `solveMILP` does it for smaller tableaus only as the number
+  of nodes grows.
 - `solveMILP { problem, integer }` branches on the listed (zero-based) variable
   indices: it solves the LP relaxation, and if a chosen variable is fractional
   it branches `x_i <= floor` and `x_i >= ceil`, pruning subtrees whose
